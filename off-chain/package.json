@@ -1,7 +1,7 @@
 {
   "name": "threshold-treasury-off-chain",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard bindings for threshold-treasury — importable as a library",
+  "description": "Off-chain Treasury bindings for threshold-treasury — importable as a library",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
