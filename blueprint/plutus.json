@@ -1,0 +1,95 @@
+{
+  "preamble": {
+    "title": "threshold-treasury/on-chain",
+    "description": "On-chain validators for threshold-treasury",
+    "version": "0.0.0",
+    "plutusVersion": "v3",
+    "compiler": {
+      "name": "Aiken",
+      "version": "v1.1.24+bacbeb3"
+    },
+    "license": "Apache-2.0"
+  },
+  "validators": [
+    {
+      "title": "treasury.treasury.spend",
+      "datum": {
+        "title": "datum",
+        "schema": {
+          "$ref": "#/definitions/treasury~1TreasuryDatum"
+        }
+      },
+      "redeemer": {
+        "title": "_redeemer",
+        "schema": {
+          "$ref": "#/definitions/treasury~1TreasuryRedeemer"
+        }
+      },
+      "compiledCode": "59020901010029800aba2aba1aba0aab9faab9eaab9dab9a488888896600264653001300800198041804800cc0200092225980099b8748008c01cdd500144c8cc896600266e1d2000300a375400d15980098059baa0068acc004cdc3a400060146ea800626464b30019800912cc004006297ae0899198091ba900133003003323300100130150032259800800c52f5c11332259800cc004cdc7801002d28528a02489980b1ba900233004004001899802002000a024375c602a002602c0028098dd71809000a020912cc0040062900044cdc02400466004004602600280826eb0c04000a6eb4c0400066eb0c040c044c044c044c044c044c044c044c044c034dd5003244444646644b30015980099b8848000016266e24014c00400a294101344cdc48029919800800801912cc0040062900044cc8966002646600200201244b30010018a508acc004cdc79bae301e0010048a51899801001180f800a03240711337009001000c40050171bae301a00133002002301b001406114a08098c004010c014014c0140151325980099b8748008c034dd5000c4cdc49bad30113012002375a6022601c6ea8006294100c180818069baa3010300d375460206022602260226022602260226022601a6ea801a294100b180800098059baa300e300b375400316402516403116402460180026018601a00260106ea800a2c8030601000260066ea802229344d95900101",
+      "hash": "ac1ca090ba69456b27500fc7dda45a3d4f2e7e85e5fd32e4b4539546"
+    },
+    {
+      "title": "treasury.treasury.else",
+      "redeemer": {
+        "schema": {}
+      },
+      "compiledCode": "59020901010029800aba2aba1aba0aab9faab9eaab9dab9a488888896600264653001300800198041804800cc0200092225980099b8748008c01cdd500144c8cc896600266e1d2000300a375400d15980098059baa0068acc004cdc3a400060146ea800626464b30019800912cc004006297ae0899198091ba900133003003323300100130150032259800800c52f5c11332259800cc004cdc7801002d28528a02489980b1ba900233004004001899802002000a024375c602a002602c0028098dd71809000a020912cc0040062900044cdc02400466004004602600280826eb0c04000a6eb4c0400066eb0c040c044c044c044c044c044c044c044c044c034dd5003244444646644b30015980099b8848000016266e24014c00400a294101344cdc48029919800800801912cc0040062900044cc8966002646600200201244b30010018a508acc004cdc79bae301e0010048a51899801001180f800a03240711337009001000c40050171bae301a00133002002301b001406114a08098c004010c014014c0140151325980099b8748008c034dd5000c4cdc49bad30113012002375a6022601c6ea8006294100c180818069baa3010300d375460206022602260226022602260226022601a6ea801a294100b180800098059baa300e300b375400316402516403116402460180026018601a00260106ea800a2c8030601000260066ea802229344d95900101",
+      "hash": "ac1ca090ba69456b27500fc7dda45a3d4f2e7e85e5fd32e4b4539546"
+    }
+  ],
+  "definitions": {
+    "Int": {
+      "dataType": "integer"
+    },
+    "List<aiken/crypto/VerificationKeyHash>": {
+      "dataType": "list",
+      "items": {
+        "$ref": "#/definitions/aiken~1crypto~1VerificationKeyHash"
+      }
+    },
+    "aiken/crypto/VerificationKeyHash": {
+      "title": "VerificationKeyHash",
+      "dataType": "bytes"
+    },
+    "treasury/TreasuryDatum": {
+      "title": "TreasuryDatum",
+      "description": "Datum carried by every treasury UTxO.",
+      "anyOf": [
+        {
+          "title": "TreasuryDatum",
+          "dataType": "constructor",
+          "index": 0,
+          "fields": [
+            {
+              "title": "signers",
+              "description": "The n co-signer verification key hashes.",
+              "$ref": "#/definitions/List<aiken~1crypto~1VerificationKeyHash>"
+            },
+            {
+              "title": "threshold",
+              "description": "Minimum m of `signers` that must sign a spend.",
+              "$ref": "#/definitions/Int"
+            },
+            {
+              "title": "unlock_time",
+              "description": "Earliest spend time, POSIX milliseconds. The spend transaction's\n validity lower bound must be >= this value.",
+              "$ref": "#/definitions/Int"
+            }
+          ]
+        }
+      ]
+    },
+    "treasury/TreasuryRedeemer": {
+      "title": "TreasuryRedeemer",
+      "description": "The only action on a treasury UTxO: spend it (subject to the checks).",
+      "anyOf": [
+        {
+          "title": "Spend",
+          "dataType": "constructor",
+          "index": 0,
+          "fields": []
+        }
+      ]
+    }
+  }
+}
