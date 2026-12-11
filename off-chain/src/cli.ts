@@ -1,15 +1,28 @@
-import { getBundledValidators, hasBundledBlueprint } from "./contract.js";
-import { createGiftCardContractFromEnv, loadEnv, topupOnDevnet } from "./node.js";
+import { resolvePaymentKeyHash } from "@meshsdk/core";
 
-// Runnable entry point for `just dev` / `npm start` and the `create` / `redeem`
-// commands. It submits real transactions when the blueprint is bundled and the
-// required environment variables are present, and degrades to guidance
-// otherwise. The blueprint is bundled from ../blueprint/plutus.json before this
-// runs (the npm "pre" hooks call scripts/bundle-blueprint.mjs).
+import {
+  getBundledTreasuryValidator,
+  hasBundledBlueprint,
+} from "./contract.js";
+import {
+  createTreasuryContractFromEnv,
+  loadEnv,
+  topupOnDevnet,
+} from "./node.js";
+
+// Runnable entry point. Submits real transactions when the blueprint is
+// bundled and the required environment variables are present (see
+// .env.example); degrades to guidance otherwise.
 //
-//   npm start                       # status: blueprint + env readiness
-//   npx tsx src/cli.ts create <name> <lovelace>
-//   npx tsx src/cli.ts redeem <createTxHash>
+//   npm start                                   # status
+//   npx tsx src/cli.ts address                  # script hash + address
+//   npx tsx src/cli.ts lock <lovelace> <threshold> <unlockUnixMs> <signerKeyHash...>
+//   npx tsx src/cli.ts spend <lockTxHash> <signerKeyHash...>
+//
+// `spend` lists every co-signer who will sign; this CLI signs with the
+// configured wallet only, so submission succeeds directly when that wallet
+// alone meets the threshold (e.g. 1-of-n). For m > 1, co-signers add their
+// signatures to the built transaction before submission.
 
 function printStatus(): void {
   if (!hasBundledBlueprint()) {
@@ -19,19 +32,17 @@ function printStatus(): void {
     );
     return;
   }
-
-  const { giftCard, redeem } = getBundledValidators();
-  console.log("Bundled on-chain blueprint:");
-  console.log(`  gift_card (mint):  ${giftCard.length} hex chars`);
-  console.log(`  redeem    (spend): ${redeem.length} hex chars`);
-  console.log("");
-
+  console.log(
+    `Bundled treasury validator: ${getBundledTreasuryValidator().length} hex chars`,
+  );
   const env = loadEnv();
   if (env.ok) {
-    console.log("Environment ready.");
-    console.log("Run a transaction:");
-    console.log("  npx tsx src/cli.ts create <tokenName> <lovelace>");
-    console.log("  npx tsx src/cli.ts redeem <createTxHash>");
+    console.log(`Environment ready (network: ${env.env.network}).`);
+    console.log("  npx tsx src/cli.ts address");
+    console.log(
+      "  npx tsx src/cli.ts lock <lovelace> <threshold> <unlockUnixMs> <signerKeyHash...>",
+    );
+    console.log("  npx tsx src/cli.ts spend <lockTxHash> <signerKeyHash...>");
   } else {
     console.log("To submit transactions, set the following (see .env.example):");
     for (const key of env.missing) console.log(`  - ${key}`);
@@ -55,69 +66,88 @@ function requireEnv() {
   return env.env;
 }
 
-async function create(tokenName: string, lovelace: string): Promise<void> {
+async function address(): Promise<void> {
   const env = requireEnv();
-  const { contract, wallet, provider } = await createGiftCardContractFromEnv({ env });
-
-  // On a local devnet, top the wallet up from the faucet so a fresh wallet has
-  // funds + collateral. Amount is in ADA. No-op (and not needed) on Blockfrost.
-  const address = await wallet.getChangeAddress();
-  const topped = await topupOnDevnet(provider, address, "10000"); // 10,000 ADA
-  if (topped) console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
-
-  const built = await contract.createGiftCard(tokenName, { lovelace: BigInt(lovelace) });
-  await built.sign(); // the wallet signs
-  await built.submit();
-  const { txHash } = built;
-
-  console.log(`Gift card "${tokenName}" created.`);
-  console.log(`  tx: ${txHash}`);
-  console.log("Once it is confirmed on chain, redeem it with:");
-  console.log(`  npx tsx src/cli.ts redeem ${txHash}`);
+  const { contract, wallet } = await createTreasuryContractFromEnv({ env });
+  console.log(`Network:       ${env.network}`);
+  console.log(`Script hash:   ${contract.scriptHash}`);
+  console.log(`Treasury addr: ${contract.address}`);
+  const walletAddress = await wallet.getChangeAddress();
+  console.log(`Wallet addr:   ${walletAddress}`);
+  console.log(
+    `Wallet key hash (use as a signer): ${resolvePaymentKeyHash(walletAddress)}`,
+  );
 }
 
-async function redeem(createTxHash: string): Promise<void> {
-  const env = requireEnv();
-  const { contract } = await createGiftCardContractFromEnv({ env });
-
-  const giftCardUtxo = await contract.getGiftCardUtxo(createTxHash);
-  if (giftCardUtxo === undefined) {
+async function lock(args: string[]): Promise<void> {
+  const [lovelace, threshold, unlockUnixMs, ...signers] = args;
+  if (!lovelace || !threshold || !unlockUnixMs || signers.length === 0) {
     throw new Error(
-      `No gift-card UTxO (output with an inline datum) found in tx ${createTxHash}.`,
+      "usage: lock <lovelace> <threshold> <unlockUnixMs> <signerKeyHash...>",
     );
   }
-
-  const built = await contract.redeemGiftCard(giftCardUtxo);
+  const env = requireEnv();
+  const { contract, wallet, provider } =
+    await createTreasuryContractFromEnv({ env });
+  const walletAddress = await wallet.getChangeAddress();
+  if (await topupOnDevnet(provider, walletAddress, "10000")) {
+    console.log("Funded wallet from the devnet faucet.");
+  }
+  const built = await contract.lock(
+    {
+      signers,
+      threshold: Number(threshold),
+      unlockTime: Number(unlockUnixMs),
+    },
+    { lovelace: BigInt(lovelace) },
+  );
   await built.sign();
   await built.submit();
-  const { txHash } = built;
+  console.log(`Locked ${lovelace} lovelace in the treasury.`);
+  console.log(`  tx: ${built.txHash}`);
+  console.log(`  treasury address: ${contract.address}`);
+  console.log("Spend it (after unlock, with threshold signers) with:");
+  console.log(`  npx tsx src/cli.ts spend ${built.txHash} ${signers.join(" ")}`);
+}
 
-  console.log("Gift card redeemed; assets released to your wallet.");
-  console.log(`  tx: ${txHash}`);
+async function spend(args: string[]): Promise<void> {
+  const [lockTxHash, ...signers] = args;
+  if (!lockTxHash || signers.length === 0) {
+    throw new Error("usage: spend <lockTxHash> <signerKeyHash...>");
+  }
+  const env = requireEnv();
+  const { contract } = await createTreasuryContractFromEnv({ env });
+  const utxo = await contract.getTreasuryUtxo(lockTxHash);
+  if (utxo === undefined) {
+    throw new Error(`No treasury UTxO found in tx ${lockTxHash}.`);
+  }
+  const built = await contract.spend(utxo, signers);
+  await built.sign();
+  await built.submit();
+  console.log("Treasury spent; funds released to the wallet.");
+  console.log(`  tx: ${built.txHash}`);
 }
 
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
-
   switch (command) {
     case undefined:
     case "status":
       printStatus();
       break;
-    case "create":
-      if (args.length < 2) {
-        throw new Error("usage: create <tokenName> <lovelace>");
-      }
-      await create(args[0]!, args[1]!);
+    case "address":
+      await address();
       break;
-    case "redeem":
-      if (args.length < 1) {
-        throw new Error("usage: redeem <createTxHash>");
-      }
-      await redeem(args[0]!);
+    case "lock":
+      await lock(args);
+      break;
+    case "spend":
+      await spend(args);
       break;
     default:
-      throw new Error(`Unknown command "${command}". Use: status | create | redeem`);
+      throw new Error(
+        `Unknown command "${command}". Use: status | address | lock | spend`,
+      );
   }
 }
 

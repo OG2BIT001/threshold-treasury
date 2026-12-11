@@ -1,13 +1,13 @@
 import { existsSync } from "node:fs";
 
 import { config as loadDotenv } from "dotenv";
-import { MeshWallet, YaciProvider } from "@meshsdk/core";
+import { MeshWallet, resolvePaymentKeyHash, YaciProvider } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { GiftCardContract, hasBundledBlueprint } from "./contract.js";
+import { hasBundledBlueprint, TreasuryContract } from "./contract.js";
 import { resolveNetwork } from "./node.js";
 
-// End-to-end integration test: a full mint→lock→redeem round-trip against a
+// End-to-end integration test: a full lock→spend round-trip against a
 // real local devnet (Yaci DevKit). It is gated so it runs ONLY when a devnet is
 // available and the on-chain blueprint has been built:
 //
@@ -36,7 +36,7 @@ const canRun = indexerUrl !== "" && hasBundledBlueprint();
 const requireDevnet = (process.env.CARDANO_INIT_REQUIRE_DEVNET ?? "").trim() !== "";
 
 if (requireDevnet && indexerUrl !== "" && !hasBundledBlueprint()) {
-  describe("GiftCard round-trip on a Yaci devnet", () => {
+  describe("Treasury round-trip on a Yaci devnet", () => {
     it("must run under CARDANO_INIT_REQUIRE_DEVNET (devnet is live)", () => {
       throw new Error(
         "Devnet is live but no bundled blueprint — build the on-chain component first.",
@@ -85,28 +85,30 @@ async function confirmed(
   throw new Error(`tx ${txHash} was not confirmed on the devnet in time`);
 }
 
-(canRun ? describe : describe.skip)("GiftCard round-trip on a Yaci devnet", () => {
-  it("mints + locks a gift card, then redeems it", async () => {
+(canRun ? describe : describe.skip)("Treasury round-trip on a Yaci devnet", () => {
+  it("locks 2-of-2, then spends with both co-signers after unlock", async () => {
     const provider = new YaciProvider(indexerUrl, adminUrl);
 
-    // A fresh throwaway wallet — no seed phrase needed, the devnet faucet funds
-    // it. (brew() returns the mnemonic words; tolerate string or string[].)
-    const brewed = MeshWallet.brew();
-    const words = Array.isArray(brewed) ? brewed : String(brewed).split(" ");
-    const wallet = new MeshWallet({
-      networkId: 0,
-      fetcher: provider,
-      submitter: provider,
-      key: { type: "mnemonic", words },
-    });
-    await wallet.init();
-    const address = await wallet.getChangeAddress();
+    // Two fresh throwaway wallets — the devnet faucet funds them.
+    const makeWallet = async () => {
+      const brewed = MeshWallet.brew();
+      const words = Array.isArray(brewed) ? brewed : String(brewed).split(" ");
+      const wallet = new MeshWallet({
+        networkId: 0,
+        fetcher: provider,
+        submitter: provider,
+        key: { type: "mnemonic", words },
+      });
+      await wallet.init();
+      return { wallet, words };
+    };
+    const one = await makeWallet();
+    const two = await makeWallet();
+    const address = await one.wallet.getChangeAddress();
+    const address2 = await two.wallet.getChangeAddress();
 
-    // Fund from the faucet: a small UTxO usable as collateral + a large one to
-    // spend. NOTE: Yaci's topup amount is in ADA, not lovelace. Wait until both
-    // UTxOs are indexed before building a transaction.
-    await provider.addressTopup(address, "10"); // 10 ADA (collateral)
-    await provider.addressTopup(address, "10000"); // 10,000 ADA (funds)
+    await provider.addressTopup(address, "10"); // collateral
+    await provider.addressTopup(address, "10000"); // funds
     await poll(
       () => provider.fetchAddressUTxOs(address),
       (utxos) => utxos.length >= 2,
@@ -117,28 +119,38 @@ async function confirmed(
         network: "preview",
         networkId: 0,
         provider: { kind: "yaci", url: indexerUrl, adminUrl },
-        mnemonic: words,
+        mnemonic: one.words,
       },
       provider,
     );
-    const contract = new GiftCardContract({ provider, network, wallet });
-
-    // Create: mint a unique token and lock 5 ADA at the redeem script address.
-    const create = await contract.createGiftCard("IntegrationGift", {
-      lovelace: 5_000_000n,
+    const contract = new TreasuryContract({
+      provider,
+      network,
+      wallet: one.wallet,
     });
-    await create.sign();
-    await create.submit();
-    await confirmed(provider, create.txHash);
+    const signers = [
+      resolvePaymentKeyHash(address),
+      resolvePaymentKeyHash(address2),
+    ];
 
-    const giftUtxo = await contract.getGiftCardUtxo(create.txHash);
-    expect(giftUtxo, "the create tx should produce a gift-card UTxO").toBeDefined();
+    // Lock 5 ADA in a 2-of-2 treasury, already unlocked.
+    const lock = await contract.lock(
+      { signers, threshold: 2, unlockTime: Date.now() - 60_000 },
+      { lovelace: 5_000_000n },
+    );
+    await lock.sign();
+    await lock.submit();
+    await confirmed(provider, lock.txHash);
 
-    // Redeem: burn the token and release the locked assets back to the wallet.
-    const redeem = await contract.redeemGiftCard(giftUtxo!);
-    await redeem.sign();
-    await redeem.submit();
-    await confirmed(provider, redeem.txHash);
-    expect(redeem.txHash).toMatch(/^[0-9a-f]{64}$/);
+    const utxo = await contract.getTreasuryUtxo(lock.txHash);
+    expect(utxo, "the lock tx should produce a treasury UTxO").toBeDefined();
+
+    // Spend: both co-signers are required signers and both must sign.
+    const spendTx = await contract.spend(utxo!, signers);
+    await spendTx.sign();
+    await spendTx.sign({ signers: [two.wallet] } as never);
+    await spendTx.submit();
+    await confirmed(provider, spendTx.txHash);
+    expect(spendTx.txHash).toMatch(/^[0-9a-f]{64}$/);
   }, 180_000);
 });

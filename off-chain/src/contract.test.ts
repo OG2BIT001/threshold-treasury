@@ -1,50 +1,66 @@
+import { serializeData } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import {
-  getBundledValidators,
-  GiftCardContract,
+  decodeTreasuryDatum,
+  encodeTreasuryDatum,
+  getBundledTreasuryValidator,
   hasBundledBlueprint,
+  TreasuryContract,
+  validateTreasuryDatum,
 } from "./contract.js";
 
 // The blueprint is bundled before tests run (the npm "pretest" hook calls
-// scripts/bundle-blueprint.mjs), so these run only once the on-chain component
-// has been built. They need no wallet or network — script parameterisation and
-// address derivation are pure.
-const bundled = hasBundledBlueprint();
+// scripts/bundle-blueprint.mjs), so validator tests run once the on-chain
+// component has been built. No wallet or network needed.
 
-// A throwaway seed UTxO — script derivation is pure, so any well-formed
-// reference works for an offline test.
-const SEED_UTXO = {
-  txHash: "0000000000000000000000000000000000000000000000000000000000000000",
-  outputIndex: 0,
-};
+const A = "aa".repeat(28);
+const B = "bb".repeat(28);
+const C = "cc".repeat(28);
+const DATUM = { signers: [A, B, C], threshold: 2, unlockTime: 1_800_000_000_000 };
 
-describe("GiftCard off-chain", () => {
-  it.runIf(bundled)("bundles both validators from the blueprint", () => {
-    const { giftCard, redeem } = getBundledValidators();
-    expect(giftCard.length).toBeGreaterThan(0);
-    expect(redeem.length).toBeGreaterThan(0);
+describe("Treasury datum", () => {
+  it("round-trips through Plutus data encoding", () => {
+    const cbor = serializeData(encodeTreasuryDatum(DATUM));
+    expect(decodeTreasuryDatum(cbor)).toEqual(DATUM);
   });
 
-  it.runIf(bundled)(
-    "derives a policy id and redeem address from the bundled blueprint",
+  it("rejects duplicate signers", () => {
+    expect(() =>
+      validateTreasuryDatum({ signers: [A, A], threshold: 1, unlockTime: 0 }),
+    ).toThrow(/distinct/);
+  });
+
+  it("rejects thresholds outside 1..n", () => {
+    expect(() => validateTreasuryDatum({ ...DATUM, threshold: 0 })).toThrow();
+    expect(() => validateTreasuryDatum({ ...DATUM, threshold: 4 })).toThrow();
+  });
+
+  it("rejects malformed signer hashes", () => {
+    expect(() =>
+      validateTreasuryDatum({ signers: ["abcd"], threshold: 1, unlockTime: 0 }),
+    ).toThrow(/28 bytes/);
+  });
+});
+
+describe("Treasury off-chain", () => {
+  it.runIf(hasBundledBlueprint())(
+    "bundles the treasury validator from the blueprint",
     () => {
-      // No validators passed — the contract uses the bundled blueprint.
-      const contract = new GiftCardContract({
-        // Pure derivation does not touch these; cast for the offline test.
+      expect(getBundledTreasuryValidator().length).toBeGreaterThan(0);
+    },
+  );
+
+  it.runIf(hasBundledBlueprint())(
+    "derives the script hash and preprod address",
+    () => {
+      const contract = new TreasuryContract({
         provider: undefined as never,
         wallet: undefined as never,
-        network: "preview",
+        network: "preprod",
       });
-
-      const scripts = contract.getScripts("hello world", SEED_UTXO);
-
-      // Policy id is a 28-byte blake2b-224 hash → 56 hex chars.
-      expect(scripts.policyId).toMatch(/^[0-9a-f]{56}$/);
-      // Preview/preprod script addresses are bech32 with the `addr_test` HRP.
-      expect(scripts.redeemAddress.startsWith("addr_test")).toBe(true);
-      // The asset unit is policy id + hex token name ("hello world").
-      expect(scripts.unit).toBe(scripts.policyId + "68656c6c6f20776f726c64");
+      expect(contract.scriptHash).toMatch(/^[0-9a-f]{56}$/);
+      expect(contract.address.startsWith("addr_test")).toBe(true);
     },
   );
 });
