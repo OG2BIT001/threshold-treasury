@@ -22,7 +22,7 @@ and the timelock stops rushed or coerced withdrawals.
 | Validator script hash | `ac1ca090ba69456b27500fc7dda45a3d4f2e7e85e5fd32e4b4539546` |
 | Treasury address (preprod/preview) | `addr_test1wzkpegyshf5526e82q8u0hdytg757tn7shjl6vhyk3fe23s7p2038` |
 | Policy ID | _none — this is a spending validator only; no tokens are minted_ |
-| Preprod deployment status | The validator is compiled and its address derived (above). **No preprod transaction has been submitted yet** — that needs a funded preprod wallet + provider key (see Run). A 2-of-2 lock→spend Yaci devnet integration test is included (`just test-integration`); it could not run in the build VM (Yaci DevKit's port-availability check fails there despite the ports being free), so treat the devnet round-trip as written-but-unverified until run on a normal dev machine. |
+| Preprod deployment status | **Live on preprod (2026-12-11).** Lock tx [`9d52afc1…cabf77`](https://preprod.cardanoscan.io/transaction/9d52afc1f771c43644b1b27a704150fe35a7cff4aa97080a624ee5e95bcabf77) locked 2 tADA in the treasury (1-of-1 datum, 2-minute timelock); spend tx [`4e725e0c…89154`](https://preprod.cardanoscan.io/transaction/4e725e0c7e0105c1e337a6e44adcc0a004f1cc6e3103a4c4a7d121b41b489154) released it after the timelock with the threshold signature — full lock→spend round-trip verified on-chain via Koios. A 2-of-2 lock→spend Yaci devnet integration test is also included (`just test-integration`); it could not run in the build VM (Yaci DevKit's port-availability check fails there despite the ports being free), so treat the devnet round-trip as written-but-unverified until run on a normal dev machine. |
 
 ## How it works
 
